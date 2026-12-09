@@ -15,7 +15,7 @@ python3 /skills/weekly-skill/run.py --case /input/case.json --out /app/output --
 
 ## 中间表示
 
-- `schematic / mechanism / process`：`nodes + edges + zones`。节点有稳定 ID、原始标签、类型与证据；边明确 `src/dst/kind/direction`。机制图可指定区室、层级和位置；流程图保留分支、反馈和时序。
+- `schematic / mechanism / process`：`nodes + edges + zones`。节点有稳定 ID、原始标签、类型与证据；边明确 `src/dst/kind/direction`。机制图可指定区室、层级和位置；流程图保留分支、反馈和时序。`panels[]` 支持独立子图及跨面板关系，panel 内保留 nodes/edges/zones/annotations，顶层 edges 可连接不同 panel 的节点。
 - `chart`：`chart + series + rows`，或 `panels[]` 多面板。每行保留 `x/y/err/n` 与逐字段来源。柱、线、散点、误差线、图例、坐标轴和 `data_map.json` 共用同一份数据。缺失值不置零，不自动插值、换算或统计。
 - `edit`：`edit.source_svg + operations`。操作按元素 ID 执行 `set_text / set_attribute / set_style / move / remove`；原输入不改写，未触及的 ID、图层、defs、样式和文本保留。`set_style` 同步更新内联 CSS 与 presentation attribute，避免被原有 `style` 覆盖；每次操作记录前后值、后置条件及源文件哈希。
 
@@ -29,13 +29,13 @@ python3 /skills/weekly-skill/run.py --case /input/case.json --out /app/output --
 - `graph.json`、`entities.json`、`relations.json`：可复绘中间表示；
 - `data_map.json`：图元到面板、系列、源行和证据的映射；
 - `materials.json`：页/段文本、原始表格单元格、图片登记、可编辑源及解析异常；
-- `probe.json`：实际 Python 库、外部命令和选中字体；
+- `probe.json`：实际 Python 库及版本、外部命令、选中字体和本次执行代码的聚合 SHA-256；
 - `visual_review.json`：Agent 实际查看源图页或图片后的来源、页码、区域和观察记录；未查看时为空，不自动充当科学证据；
 - `result.json`：标准骨架、原始 `output_contract` 全部根字段、逐元素证据、验证、修改记录、不确定性和缺失信息。
 
 ## PDF 源图视觉复核
 
-`materials.json` 为 PDF 登记每页文本字符数，但文本提取不能恢复图中箭头、区室、分支和反馈。凡科学关系来自图页，Agent 必须先渲染并查看完整页面，再查看目标 panel 的局部放大图，例如：
+`materials.json` 为 PDF 登记每页文本字符数，并在准备阶段将相关图页渲染到 `/app/work/source-pages/`（本地验证时使用输出目录旁的 `work/`）。页选择优先匹配任务指定的 Figure/Fig./图编号及相邻页，再覆盖其他图页，单个 PDF 最多 12 页。实际路径和图像哈希记录在 `files[].rendered_pages`。文本提取不能恢复图中箭头、区室、分支和反馈，Agent 必须打开这些页面，再按需查看目标 panel 的局部放大图。目标页未自动生成时可手动执行：
 
 ```bash
 pdftoppm -f N -l N -singlefile -r 200 -png SOURCE.pdf /app/work/source-page-N
