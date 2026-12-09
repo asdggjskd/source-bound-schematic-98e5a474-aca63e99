@@ -18,10 +18,10 @@
     "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
     "zones": {"type": "array", "items": {"$ref": "#/$defs/zone"}},
     "annotations": {"type": "array", "items": {"$ref": "#/$defs/annotation"}},
-    "layout": {"type": "object", "properties": {"orientation": {"enum": ["LR", "TB"]}}},
+    "layout": {"type": "object", "properties": {"orientation": {"enum": ["LR", "TB"]}, "columns": {"type": "integer", "minimum": 1}}},
     "chart": {"$ref": "#/$defs/chart"},
     "series": {"type": "array", "items": {"$ref": "#/$defs/series"}},
-    "panels": {"type": "array", "items": {"$ref": "#/$defs/panel"}},
+    "panels": {"type": "array", "description": "Chart panels or independent schematic/mechanism/process panels. Schematic node/edge/annotation IDs are globally unique; top-level edges may connect nodes across panels.", "items": {"$ref": "#/$defs/panel"}},
     "edit": {"$ref": "#/$defs/edit"}
   },
   "$defs": {
@@ -31,7 +31,7 @@
         "source": {"type": "string", "description": "Actual input filename"},
         "page": {"type": ["integer", "string"]}, "paragraph": {"type": ["integer", "string"]}, "para_id": {"type": ["integer", "string"]},
         "row": {"type": ["integer", "string"], "description": "Physical source row; header is row 1 in delimited tables"},
-        "field": {"type": "string", "description": "Exact column name"}, "sheet": {"type": "string"},
+        "field": {"type": "string", "description": "Exact column name; required together with row for every plotted x/y/err/n value"}, "sheet": {"type": "string"},
         "quote": {"type": "string", "minLength": 1, "description": "Literal source quote or complete raw cell; whitespace is normalized only for matching"}
       },
       "anyOf": [{"required": ["page"]}, {"required": ["paragraph"]}, {"required": ["para_id"]}, {"required": ["row"]}]
@@ -69,7 +69,7 @@
       "properties": {"x": {"type": ["string", "number"]}, "y": {"type": ["string", "number", "null"]}, "err": {"type": ["string", "number", "null"]}, "n": {"type": ["integer", "string", "null"]},
         "evidence": {"description": "Either one evidence object for y or an object with x/y/err/n evidence objects.", "oneOf": [{"$ref": "#/$defs/evidence"}, {"type": "object", "properties": {"x": {"$ref": "#/$defs/evidence"}, "y": {"$ref": "#/$defs/evidence"}, "err": {"$ref": "#/$defs/evidence"}, "n": {"$ref": "#/$defs/evidence"}}}]}}
     },
-    "panel": {"type": "object", "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "title": {"type": "string"}, "chart": {"$ref": "#/$defs/chart"}, "series": {"type": "array", "items": {"$ref": "#/$defs/series"}}, "annotations": {"type": "array", "items": {"$ref": "#/$defs/annotation"}}}},
+    "panel": {"type": "object", "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "title": {"type": "string"}, "evidence": {"$ref": "#/$defs/evidence"}, "layout": {"type": "object"}, "chart": {"$ref": "#/$defs/chart"}, "series": {"type": "array", "items": {"$ref": "#/$defs/series"}}, "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}, "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}, "zones": {"type": "array", "items": {"$ref": "#/$defs/zone"}}, "annotations": {"type": "array", "items": {"$ref": "#/$defs/annotation"}}}},
     "operation": {"type": "object", "required": ["id", "op", "target", "evidence"], "properties": {"id": {"type": "string"}, "op": {"enum": ["set_text", "set_attribute", "set_style", "move", "remove"]}, "target": {"type": "string"}, "value": {}, "name": {"type": "string"}, "attributes": {"type": "object"}, "dx": {"type": "number"}, "dy": {"type": "number"}, "evidence": {"$ref": "#/$defs/evidence"}}},
     "edit": {"type": "object", "required": ["source_svg", "operations"], "properties": {"source_svg": {"type": "string"}, "operations": {"type": "array", "items": {"$ref": "#/$defs/operation"}}}}
   }
