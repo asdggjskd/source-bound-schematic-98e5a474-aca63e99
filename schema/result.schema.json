@@ -11,6 +11,7 @@
     "evidence": {"type": "array", "items": {"type": "object", "required": ["claim", "source", "quote", "element_id"]}},
     "verification": {"type": "array", "items": {"type": "object", "required": ["check", "result", "detail"]}},
     "change_log": {"type": "array"}, "missing_information": {"type": "array"}, "uncertainty": {"type": "array"},
+    "visual_review": {"type": "array"}, "source_versions": {"type": "array"}, "data_map": {"type": "array"}, "export_attempts": {"type": "array"},
     "contract_compliance": {"type": "array"}
   }
 }
