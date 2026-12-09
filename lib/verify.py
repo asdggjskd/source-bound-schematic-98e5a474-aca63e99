@@ -95,6 +95,29 @@ def structural_validation(graph):
                         critical.append(f"{row_id}: err must be a finite non-negative number")
                     if row.get("n") is not None and not _is_number(row.get("n")):
                         critical.append(f"{row_id}: n must be finite when supplied")
+        for panel_index, panel in enumerate(panels):
+            pid = str(panel.get("id") or f"panel-{panel_index + 1}")
+            chart = dict(graph.get("chart") or {})
+            chart.update(panel.get("chart") or {})
+            chart_type = chart.get("type") or graph.get("chart_type") or "bar"
+            series_list = panel.get("series") if panel.get("series") is not None else graph.get("series") or []
+            annotations = panel.get("annotations") if panel.get("annotations") is not None else graph.get("annotations") or []
+            panel_rows = [row for series in series_list for row in (series.get("rows") or [])]
+            numeric_x = chart_type != "bar" and chart.get("x_scale") != "category" and all(_is_number(row.get("x")) for row in panel_rows)
+            categories = []
+            for row in panel_rows:
+                category = str(row.get("x", ""))
+                if category not in categories:
+                    categories.append(category)
+            for annotation_index, annotation in enumerate(annotations, 1):
+                aid = str(annotation.get("id") or f"annotation-{annotation_index}")
+                ax, ay = annotation.get("x"), annotation.get("y")
+                if ax is not None and numeric_x and not _is_number(ax):
+                    critical.append(f"{pid}/{aid}: annotation x must be numeric on a linear x scale")
+                if ax is not None and not numeric_x and str(ax) not in categories:
+                    critical.append(f"{pid}/{aid}: annotation x category is absent from the source data")
+                if ay is not None and not _is_number(ay):
+                    critical.append(f"{pid}/{aid}: annotation y must be a finite number")
         checks.append(_check("Chart contains data series", total_series > 0, f"series={total_series}"))
         checks.append(_check("Chart contains source rows", total_rows > 0, f"rows={total_rows}, missing_values={missing_values}"))
         checks.append(_check("Unique panel/series IDs", len(series_ids) == len(set(series_ids)), f"series={len(series_ids)}"))
@@ -103,6 +126,33 @@ def structural_validation(graph):
         if len(series_ids) != len(set(series_ids)):
             critical.append("Duplicate chart series IDs")
         return checks, critical, uncertainty
+    if graph.get("panels"):
+        panels = list(graph.get("panels") or [])
+        panel_ids = [str(panel.get("id") or f"panel-{index}") for index, panel in enumerate(panels, 1)]
+        checks.append(_check("Unique schematic panel IDs", len(panel_ids) == len(set(panel_ids)), f"panels={len(panels)}"))
+        if len(panel_ids) != len(set(panel_ids)):
+            critical.append("Duplicate schematic panel IDs")
+        if graph.get("nodes") or graph.get("entities"):
+            critical.append("With schematic panels, assign every node to a panel; only cross-panel edges may remain top-level")
+        annotation_ids = [str(annotation.get("id") or f"annotation-{index}") for panel in panels for index, annotation in enumerate(panel.get("annotations") or [], 1)] + [str(annotation.get("id") or f"annotation-top-{index}") for index, annotation in enumerate(graph.get("annotations") or [], 1)]
+        checks.append(_check("Unique schematic annotation IDs", len(annotation_ids) == len(set(annotation_ids)), f"annotations={len(annotation_ids)}"))
+        if len(annotation_ids) != len(set(annotation_ids)):
+            critical.append("Duplicate schematic annotation IDs across panels")
+        for index, panel in enumerate(panels, 1):
+            if not (panel.get("nodes") or panel.get("entities")):
+                critical.append(f"{panel_ids[index - 1]}: panel has no scientific entities")
+            for edge_index, edge in enumerate(panel.get("edges") or panel.get("relations") or [], 1):
+                if not edge.get("id"):
+                    critical.append(f"{panel_ids[index - 1]}: edge {edge_index} requires an explicit globally unique ID")
+        for edge_index, edge in enumerate(graph.get("edges") or graph.get("relations") or [], 1):
+            if not edge.get("id"):
+                critical.append(f"Cross-panel edge {edge_index} requires an explicit globally unique ID")
+        combined = dict(graph)
+        combined["nodes"] = [node for panel in panels for node in (panel.get("nodes") or panel.get("entities") or [])]
+        combined["edges"] = list(graph.get("edges") or graph.get("relations") or []) + [edge for panel in panels for edge in (panel.get("edges") or panel.get("relations") or [])]
+        combined.pop("panels", None)
+        nested_checks, nested_critical, nested_uncertainty = structural_validation(combined)
+        return checks + nested_checks, critical + nested_critical, uncertainty + nested_uncertainty
     nodes = graph.get("nodes") or graph.get("entities") or []
     edges = graph.get("edges") or graph.get("relations") or []
     ids = [str(n.get("id", "")) for n in nodes]
@@ -186,6 +236,30 @@ def _expected_evidence(graph):
                 aid = str(annotation.get("id") or f"annotation-{annotation_index}")
                 expected.append((f"{pid}/{aid}", "annotation", f"annotation {aid} in {pid}"))
         return expected
+    if graph.get("panels"):
+        for panel_index, panel in enumerate(graph.get("panels") or [], 1):
+            pid = str(panel.get("id") or f"panel-{panel_index}")
+            if panel.get("title"):
+                expected.append((f"{pid}:title", "panel", f"panel title {panel.get('title')}"))
+            for node in panel.get("nodes") or panel.get("entities") or []:
+                nid = str(node.get("id", ""))
+                expected.append((nid, "entity", f"entity {node.get('label', node.get('name', nid))}"))
+            for zone in panel.get("zones") or []:
+                zid = f"{pid}/{zone.get('id', '')}"
+                expected.append((zid, "entity", f"compartment {zone.get('label', zone.get('id'))} in {pid}"))
+            for index, edge in enumerate(panel.get("edges") or panel.get("relations") or [], 1):
+                eid = str(edge.get("id") or f"edge-{panel_index}-{index}")
+                expected.append((eid, "relationship", f"relationship {eid}"))
+            for index, annotation in enumerate(panel.get("annotations") or [], 1):
+                aid = str(annotation.get("id") or f"annotation-{panel_index}-{index}")
+                expected.append((aid, "annotation", f"annotation {aid}"))
+        for index, edge in enumerate(graph.get("edges") or graph.get("relations") or [], 1):
+            eid = str(edge.get("id") or f"cross-edge-{index}")
+            expected.append((eid, "relationship", f"relationship {eid}"))
+        for index, annotation in enumerate(graph.get("annotations") or [], 1):
+            aid = str(annotation.get("id") or f"annotation-{index}")
+            expected.append((aid, "annotation", f"annotation {aid}"))
+        return expected
     for node in graph.get("nodes") or graph.get("entities") or []:
         nid = str(node.get("id", ""))
         expected.append((nid, "entity", f"entity {node.get('label', node.get('name', nid))}"))
@@ -223,12 +297,16 @@ def visual_review_validation(graph, manifest):
     records = graph.get("visual_review") or []
     checks = []
     files = manifest.get("files", [])
-    for index, review in enumerate(records, 1):
-        source = str(review.get("source", ""))
+    reviewed_paths = set()
+    def matching_files(source):
         matches = [f for f in files if Path(f.get("name", "")).name.casefold() == Path(source).name.casefold()]
         if len(matches) > 1:
             normalized = source.replace("/", "\\").casefold()
             matches = [f for f in matches if str(f.get("path", "")).replace("/", "\\").casefold().endswith(normalized)]
+        return matches
+    for index, review in enumerate(records, 1):
+        source = str(review.get("source", ""))
+        matches = matching_files(source)
         source_ok = len(matches) == 1
         page = review.get("page")
         page_ok = True
@@ -238,7 +316,13 @@ def visual_review_validation(graph, manifest):
         hash_ok = source_ok and (not review.get("sha256") or review.get("sha256") == matches[0].get("sha256"))
         findings = review.get("findings") or review.get("observations")
         ok = source_ok and page_ok and hash_ok and bool(findings)
+        if ok:
+            reviewed_paths.add(matches[0].get("path"))
         checks.append(_check(f"Visual source review {index}", ok, f"source={source}; page={page}; source_ok={source_ok}; page_ok={page_ok}; hash_ok={hash_ok}; findings_recorded={bool(findings)}"))
+    for file in files:
+        if file.get("visual_review_required"):
+            covered = file.get("path") in reviewed_paths
+            checks.append(_check(f"Required visual review: {file.get('name')}", covered, "At least one valid source/page/finding record is required after actual visual inspection."))
     return checks
 
 
@@ -259,7 +343,7 @@ def svg_validation(svg_path: Path, graph, metadata):
     if kind != "edit":
         checks.append(_check("SVG has semantic layers", len(layers) >= 5, f"layers={len(layers)}"))
     if kind not in ("chart", "edit"):
-        nodes = graph.get("nodes") or graph.get("entities") or []
+        nodes = ([node for panel in graph.get("panels") or [] for node in (panel.get("nodes") or panel.get("entities") or [])] if graph.get("panels") else (graph.get("nodes") or graph.get("entities") or []))
         missing = [str(n.get("id")) for n in nodes if not any(element.get("id") == f"node-{n.get('id')}" for element in elements)]
         checks.append(_check("Every entity maps to an SVG group", not missing, f"missing={missing}"))
         checks.append(_check("Every entity has an editable text label", len(texts) >= len(nodes), f"labels={len(texts)}, entities={len(nodes)}"))
