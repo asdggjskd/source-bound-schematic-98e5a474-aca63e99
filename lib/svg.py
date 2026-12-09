@@ -161,13 +161,16 @@ def _zones_for(graph, nodes):
     return sorted(zones, key=lambda zone: zone.get("order", positions[id(zone)]))
 
 
-def _zone_demand(zone, nodes, ranks, dimensions):
+def _zone_demand(zone, nodes, ranks, dimensions, orientation="LR"):
     zone_nodes = [n for n in nodes if str(n.get("zone") or n.get("compartment")) == str(zone.get("id"))]
     groups = {}
     for node in zone_nodes:
         groups.setdefault(ranks[str(node["id"])], []).append(node)
-    largest_rank = max((sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1) for group in groups.values()), default=0)
-    return max(120, largest_rank + 72)
+    if orientation == "TB":
+        required = sum(max(dimensions[str(n["id"])]["h"] for n in group) for group in groups.values()) + 14 * max(0, len(groups) - 1)
+    else:
+        required = max((sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1) for group in groups.values()), default=0)
+    return max(120, required + 72)
 
 
 def _barycentric(groups, edges):
@@ -215,12 +218,15 @@ def _layout(graph, nodes, edges, dimensions, width, height, style):
     zones = _zones_for(graph, nodes)
     zone_rects = []
     if zones:
-        demands = [_zone_demand(zone, nodes, ranks, dimensions) for zone in zones]
+        demands = [_zone_demand(zone, nodes, ranks, dimensions, orientation) for zone in zones]
         total_demand = sum(demands) or 1
-        zone_left, zone_right = left + 110, right - 110
+        max_node_width = max((dimensions[str(node["id"])]["w"] for node in nodes), default=112)
+        node_pad = max_node_width / 2 + 16
+        zone_left, zone_right = left + node_pad, right - node_pad
         rank_values = sorted(set(ranks.values())) or [0]
         min_rank, max_rank = min(rank_values), max(rank_values)
-        rank_span = max_rank - min_rank + 1
+        rank_mid = (min_rank + max_rank) / 2
+        rank_spacing = min(max_node_width + 38, (zone_right - zone_left) / (max_rank - min_rank)) if max_rank > min_rank else 0
         y = top
         for zone, demand in zip(zones, demands):
             zone_h = (bottom - top) * demand / total_demand
@@ -229,20 +235,30 @@ def _layout(graph, nodes, edges, dimensions, width, height, style):
             zone_groups = {}
             for node in zone_nodes:
                 zone_groups.setdefault(ranks[str(node["id"])], []).append(node)
-            for rank, group in zone_groups.items():
-                total_h = sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1)
-                start_y = y + max(38, (zone_h - total_h) / 2)
-                for index, node in enumerate(group):
-                    nid = str(node["id"])
-                    dim = dimensions[nid]
-                    if orientation == "TB":
-                        x = zone_left + (zone_right - zone_left) * (rank - min_rank + 0.5) / rank_span
-                        cy = y + 38 + index * max(64, (zone_h - 58) / max(1, len(group)))
-                    else:
-                        x = zone_left + (zone_right - zone_left) * (rank - min_rank + 0.5) / rank_span
-                        cy = start_y + dim["h"] / 2
+            if orientation == "TB":
+                content_h = sum(max(dimensions[str(n["id"])]["h"] for n in group) for group in zone_groups.values()) + 14 * max(0, len(zone_groups) - 1)
+                cursor_y = y + max(38, (zone_h - content_h) / 2)
+                for rank in sorted(zone_groups):
+                    group = zone_groups[rank]
+                    rank_h = max(dimensions[str(n["id"])]["h"] for n in group)
+                    total_w = sum(dimensions[str(n["id"])]["w"] for n in group) + 14 * (len(group) - 1)
+                    start_x = left + max(0, (right - left - total_w) / 2)
+                    for index, node in enumerate(group):
+                        nid = str(node["id"])
+                        dim = dimensions[nid]
+                        x = start_x + sum(dimensions[str(g["id"])]["w"] + 14 for g in group[:index]) + dim["w"] / 2
+                        boxes[nid] = {"id": nid, "x": x, "y": cursor_y + rank_h / 2, **dim}
+                    cursor_y += rank_h + 14
+            else:
+                for rank, group in zone_groups.items():
+                    total_h = sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1)
+                    start_y = y + max(38, (zone_h - total_h) / 2)
+                    for node in group:
+                        nid = str(node["id"])
+                        dim = dimensions[nid]
+                        x = (zone_left + zone_right) / 2 + (rank - rank_mid) * rank_spacing
+                        boxes[nid] = {"id": nid, "x": x, "y": start_y + dim["h"] / 2, **dim}
                         start_y += dim["h"] + 14
-                    boxes[nid] = {"id": nid, "x": x, "y": cy, **dim}
             y += zone_h
     else:
         rank_values = sorted(groups) or [0]
@@ -446,7 +462,7 @@ def _draw_legend(builder, edges, style, language="en"):
             x, y = 50, y + 25
 
 
-def render_concept(graph, font, style):
+def render_concept(graph, font, style, panel_mode=False):
     nodes = copy.deepcopy(graph.get("nodes") or graph.get("entities") or [])
     edges = copy.deepcopy(graph.get("edges") or graph.get("relations") or [])
     for node in nodes:
@@ -461,15 +477,17 @@ def render_concept(graph, font, style):
         ranks = _ranks(nodes, edges)
         zones = _zones_for(graph, nodes)
         if zones:
-            required = sum(_zone_demand(zone, nodes, ranks, dimensions) for zone in zones)
+            orientation = (graph.get("layout") or {}).get("orientation", graph.get("orientation", "LR")).upper()
+            required = sum(_zone_demand(zone, nodes, ranks, dimensions, orientation) for zone in zones)
         else:
             required = max((sum(dimensions[str(n["id"])]["h"] + 22 for n in nodes if ranks[str(n["id"])] == rank) for rank in set(ranks.values())), default=0)
         title_space = style["canvas"]["title_height"] if graph.get("title") else 30
         margin = float(canvas.get("margin") or style["canvas"]["margin"])
         height = max(520, int(required + title_space + style["canvas"]["legend_height"] + 2 * margin))
     builder = SVGBuilder(width, height, graph.get("title"), font["family"])
-    builder.add("background", _rect(0, 0, width, height, id="canvas-background", fill=style["colors"]["background"]))
-    if graph.get("title"):
+    if not panel_mode:
+        builder.add("background", _rect(0, 0, width, height, id="canvas-background", fill=style["colors"]["background"]))
+    if graph.get("title") and not panel_mode:
         builder.add("labels", _text(width / 2, 54, graph["title"], id="figure-heading", text_anchor="middle", font_size=style["font"]["title_size"], font_weight="bold"))
     boxes, zones, overlaps, orientation = _layout(graph, nodes, edges, dimensions, width, height, style)
     for zone in zones:
@@ -477,7 +495,8 @@ def render_concept(graph, font, style):
         builder.add("zones", _text(zone["x"] + 14, zone["y"] + 24, zone["label"], id=f"zone-label-{zone['id']}", font_size=14, font_weight="bold", fill="#5D6B82"))
     _draw_edges(builder, edges, boxes, style, orientation)
     _draw_nodes(builder, nodes, boxes, style)
-    _draw_legend(builder, edges, style, str(graph.get("language", "en")))
+    if not panel_mode:
+        _draw_legend(builder, edges, style, str(graph.get("language", "en")))
     annotations = graph.get("annotations") or []
     for index, annotation in enumerate(annotations, 1):
         text = str(annotation.get("text", ""))
@@ -489,6 +508,105 @@ def render_concept(graph, font, style):
         if box["x"] - box["w"] / 2 < 0 or box["x"] + box["w"] / 2 > width or box["y"] - box["h"] / 2 < 0 or box["y"] + box["h"] / 2 > height:
             overflows.append(nid)
     metadata = {"canvas": {"width": width, "height": height}, "nodes": boxes, "overlaps": overlaps, "overflows": overflows, "data_map": [], "renderer": "layered_relationship_svg"}
+    return builder.render(), metadata, []
+
+
+def _panel_safe(value):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", str(value)).strip("-") or "panel"
+
+
+def render_concept_panels(graph, font, style):
+    panels = list(graph.get("panels") or [])
+    canvas = graph.get("canvas") or {}
+    width = int(canvas.get("width") or 1600)
+    columns = min(len(panels), int((graph.get("layout") or {}).get("columns") or (2 if len(panels) <= 4 else 3)))
+    columns = max(1, columns)
+    row_count = math.ceil(len(panels) / columns)
+    margin = float(canvas.get("margin") or style["canvas"]["margin"])
+    gap, header_h = 24.0, 38.0
+    title_h = style["canvas"]["title_height"] if graph.get("title") else 30
+    legend_h = style["canvas"]["legend_height"]
+    panel_w = (width - 2 * margin - (columns - 1) * gap) / columns
+    panel_style = copy.deepcopy(style)
+    panel_style["canvas"]["legend_height"] = 0
+    panel_style["canvas"]["title_height"] = 30
+    prepared = []
+    for index, panel in enumerate(panels, 1):
+        pid = str(panel.get("id") or f"panel-{index}")
+        safe_pid = _panel_safe(pid)
+        local_zones = copy.deepcopy(panel.get("zones") or [])
+        zone_map = {str(zone.get("id")): f"{safe_pid}-{zone.get('id')}" for zone in local_zones}
+        for zone in local_zones:
+            zone["id"] = zone_map[str(zone.get("id"))]
+        local_nodes = copy.deepcopy(panel.get("nodes") or panel.get("entities") or [])
+        for node in local_nodes:
+            zone = node.get("zone") or node.get("compartment")
+            if zone and str(zone) in zone_map:
+                node["zone"] = zone_map[str(zone)]
+        sub = {
+            "kind": graph.get("kind") or graph.get("diagram_type") or "schematic",
+            "language": graph.get("language", "en"), "canvas": {"width": int(panel_w)},
+            "layout": copy.deepcopy(panel.get("layout") or graph.get("layout") or {}),
+            "nodes": local_nodes, "edges": copy.deepcopy(panel.get("edges") or panel.get("relations") or []),
+            "zones": local_zones, "annotations": copy.deepcopy(panel.get("annotations") or []),
+        }
+        svg_text, metadata, _ = render_concept(sub, font, panel_style, panel_mode=True)
+        prepared.append({"panel": panel, "pid": pid, "safe": safe_pid, "sub": sub, "svg": svg_text, "metadata": metadata})
+    if canvas.get("height"):
+        height = int(canvas["height"])
+        available = height - 2 * margin - title_h - legend_h - (row_count - 1) * gap
+        content_h = max(140, available / row_count - header_h)
+        row_heights = [content_h + header_h] * row_count
+        for item in prepared:
+            item["sub"]["canvas"]["height"] = int(content_h)
+            item["svg"], item["metadata"], _ = render_concept(item["sub"], font, panel_style, panel_mode=True)
+    else:
+        row_heights = []
+        for row in range(row_count):
+            natural = max(prepared[index]["metadata"]["canvas"]["height"] for index in range(row * columns, min((row + 1) * columns, len(prepared))))
+            row_heights.append(natural + header_h)
+        height = max(520, int(2 * margin + title_h + legend_h + sum(row_heights) + (row_count - 1) * gap))
+    builder = SVGBuilder(width, height, graph.get("title"), font["family"])
+    builder.add("background", _rect(0, 0, width, height, id="canvas-background", fill=style["colors"]["background"]))
+    if graph.get("title"):
+        builder.add("labels", _text(width / 2, 54, graph["title"], id="figure-heading", text_anchor="middle", font_size=style["font"]["title_size"], font_weight="bold"))
+    all_boxes, overlaps, overflows = {}, [], []
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    for index, item in enumerate(prepared):
+        panel, pid, safe_pid = item["panel"], item["pid"], item["safe"]
+        col, row = index % columns, index // columns
+        x = margin + col * (panel_w + gap)
+        y = margin + title_h + sum(row_heights[:row]) + row * gap
+        content_y = y + header_h
+        builder.add("zones", _rect(x, y, panel_w, row_heights[row], id=f"panel-background-{safe_pid}", rx=12, fill="#FFFFFF", stroke="#CBD5E1", stroke_width=1.1))
+        label = str(panel.get("label") or chr(65 + index))
+        title = str(panel.get("title") or "")
+        builder.add("labels", _text(x + 14, y + 25, label, id=f"panel-label-{safe_pid}", font_size=19, font_weight="bold"))
+        if title:
+            builder.add("labels", _text(x + 46, y + 24, title, id=f"panel-title-{safe_pid}", font_size=16, font_weight="bold"))
+        root = ET.fromstring(item["svg"])
+        for layer in list(root):
+            layer_id = layer.get("id", "")
+            if not layer_id.startswith("layer-"):
+                continue
+            content = "".join(ET.tostring(child, encoding="unicode") for child in list(layer))
+            if content:
+                builder.add(layer_id[6:], f'<g id="panel-{safe_pid}-{layer_id[6:]}" transform="translate({num(x)} {num(content_y)})">{content}</g>')
+        for nid, box in item["metadata"].get("nodes", {}).items():
+            all_boxes[nid] = {**box, "x": box["x"] + x, "y": box["y"] + content_y}
+        overlaps.extend(item["metadata"].get("overlaps") or [])
+        overflows.extend(f"{pid}:{value}" for value in item["metadata"].get("overflows") or [])
+    top_edges = copy.deepcopy(graph.get("edges") or graph.get("relations") or [])
+    orientation = (graph.get("layout") or {}).get("orientation", "LR").upper()
+    if top_edges:
+        _draw_edges(builder, top_edges, all_boxes, style, orientation)
+    panel_edges = [edge for panel in panels for edge in (panel.get("edges") or panel.get("relations") or [])]
+    _draw_legend(builder, top_edges + panel_edges, style, str(graph.get("language", "en")))
+    for index, annotation in enumerate(graph.get("annotations") or [], 1):
+        x = float(annotation.get("x", margin))
+        y = float(annotation.get("y", height - 110 - index * 22))
+        builder.add("annotations", _text(x, y, str(annotation.get("text", "")), id=str(annotation.get("id") or f"annotation-{index}"), font_size=12, fill="#5D6B82"))
+    metadata = {"canvas": {"width": width, "height": height}, "nodes": all_boxes, "overlaps": overlaps, "overflows": overflows, "data_map": [], "renderer": "layered_relationship_svg_panels"}
     return builder.render(), metadata, []
 
 
@@ -633,4 +751,6 @@ def render_graph(graph, font, style):
     if kind == "chart":
         from .chart import render_chart
         return render_chart(graph, font, style)
+    if graph.get("panels"):
+        return render_concept_panels(graph, font, style)
     return render_concept(graph, font, style)
