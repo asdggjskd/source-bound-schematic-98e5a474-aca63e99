@@ -149,6 +149,27 @@ def _ranks(nodes, edges):
     return ranks
 
 
+def _zones_for(graph, nodes):
+    zones = list(graph.get("zones") or [])
+    known = {str(z.get("id")) for z in zones}
+    for node in nodes:
+        zone = node.get("zone") or node.get("compartment")
+        if zone and str(zone) not in known:
+            zones.append({"id": str(zone), "label": str(zone)})
+            known.add(str(zone))
+    positions = {id(zone): index for index, zone in enumerate(zones)}
+    return sorted(zones, key=lambda zone: zone.get("order", positions[id(zone)]))
+
+
+def _zone_demand(zone, nodes, ranks, dimensions):
+    zone_nodes = [n for n in nodes if str(n.get("zone") or n.get("compartment")) == str(zone.get("id"))]
+    groups = {}
+    for node in zone_nodes:
+        groups.setdefault(ranks[str(node["id"])], []).append(node)
+    largest_rank = max((sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1) for group in groups.values()), default=0)
+    return max(120, largest_rank + 72)
+
+
 def _barycentric(groups, edges):
     for _ in range(2):
         positions = {str(n["id"]): i for group in groups.values() for i, n in enumerate(group)}
@@ -191,40 +212,34 @@ def _layout(graph, nodes, edges, dimensions, width, height, style):
         groups.setdefault(ranks[str(node["id"])], []).append(node)
     groups = _barycentric(groups, edges)
     boxes = {}
-    zones = list(graph.get("zones") or [])
-    known_zones = {str(z.get("id")) for z in zones}
-    for node in nodes:
-        zone = node.get("zone") or node.get("compartment")
-        if zone and str(zone) not in known_zones:
-            zones.append({"id": str(zone), "label": str(zone)})
-            known_zones.add(str(zone))
+    zones = _zones_for(graph, nodes)
     zone_rects = []
     if zones:
-        zones = sorted(zones, key=lambda z: z.get("order", zones.index(z) if hasattr(zones, "index") else 0))
-        weights = [0.58 if any(s in str(z.get("kind", z.get("label", ""))).casefold() for s in ("membrane", "膜")) else 1.0 for z in zones]
-        total_weight = sum(weights)
-        zone_left = left + 112
+        demands = [_zone_demand(zone, nodes, ranks, dimensions) for zone in zones]
+        total_demand = sum(demands) or 1
+        zone_left, zone_right = left + 110, right - 110
+        rank_values = sorted(set(ranks.values())) or [0]
+        min_rank, max_rank = min(rank_values), max(rank_values)
+        rank_span = max_rank - min_rank + 1
         y = top
-        for zone, weight in zip(zones, weights):
-            zone_h = (bottom - top) * weight / total_weight
+        for zone, demand in zip(zones, demands):
+            zone_h = (bottom - top) * demand / total_demand
             zone_rects.append({"id": str(zone.get("id")), "label": zone.get("label", zone.get("id")), "x": left, "y": y, "w": right - left, "h": zone_h})
             zone_nodes = [n for n in nodes if str(n.get("zone") or n.get("compartment")) == str(zone.get("id"))]
             zone_groups = {}
             for node in zone_nodes:
                 zone_groups.setdefault(ranks[str(node["id"])], []).append(node)
-            rank_values = sorted(zone_groups) or [0]
-            for rank_position, rank in enumerate(rank_values):
-                group = zone_groups[rank]
+            for rank, group in zone_groups.items():
                 total_h = sum(dimensions[str(n["id"])]["h"] for n in group) + 14 * (len(group) - 1)
-                start_y = y + max(12, (zone_h - total_h) / 2)
+                start_y = y + max(38, (zone_h - total_h) / 2)
                 for index, node in enumerate(group):
                     nid = str(node["id"])
                     dim = dimensions[nid]
                     if orientation == "TB":
-                        x = zone_left + (right - zone_left) * (rank + 1) / (max(ranks.values()) + 2)
-                        cy = y + 28 + index * max(64, (zone_h - 48) / max(1, len(group)))
+                        x = zone_left + (zone_right - zone_left) * (rank - min_rank + 0.5) / rank_span
+                        cy = y + 38 + index * max(64, (zone_h - 58) / max(1, len(group)))
                     else:
-                        x = zone_left + (right - zone_left - 110) * (rank_position + 0.5) / max(1, len(rank_values))
+                        x = zone_left + (zone_right - zone_left) * (rank - min_rank + 0.5) / rank_span
                         cy = start_y + dim["h"] / 2
                         start_y += dim["h"] + 14
                     boxes[nid] = {"id": nid, "x": x, "y": cy, **dim}
@@ -444,11 +459,14 @@ def render_concept(graph, font, style):
     dimensions = _node_dimensions(nodes, metrics, style)
     if not canvas.get("height") and nodes:
         ranks = _ranks(nodes, edges)
-        required = 0
-        for rank in set(ranks.values()):
-            group = [n for n in nodes if ranks[str(n["id"])] == rank]
-            required = max(required, sum(dimensions[str(n["id"])]["h"] + 22 for n in group))
-        height = max(height, int(required + style["canvas"]["title_height"] + style["canvas"]["legend_height"] + 120))
+        zones = _zones_for(graph, nodes)
+        if zones:
+            required = sum(_zone_demand(zone, nodes, ranks, dimensions) for zone in zones)
+        else:
+            required = max((sum(dimensions[str(n["id"])]["h"] + 22 for n in nodes if ranks[str(n["id"])] == rank) for rank in set(ranks.values())), default=0)
+        title_space = style["canvas"]["title_height"] if graph.get("title") else 30
+        margin = float(canvas.get("margin") or style["canvas"]["margin"])
+        height = max(520, int(required + title_space + style["canvas"]["legend_height"] + 2 * margin))
     builder = SVGBuilder(width, height, graph.get("title"), font["family"])
     builder.add("background", _rect(0, 0, width, height, id="canvas-background", fill=style["colors"]["background"]))
     if graph.get("title"):
@@ -481,6 +499,22 @@ def _find_by_id(root, target):
     return None
 
 
+def _parse_inline_style(value):
+    declarations = {}
+    for declaration in str(value or "").split(";"):
+        if ":" not in declaration:
+            continue
+        name, content = declaration.split(":", 1)
+        name, content = name.strip(), content.strip()
+        if name:
+            declarations[name] = content
+    return declarations
+
+
+def _serialize_inline_style(declarations):
+    return "; ".join(f"{name}: {value}" for name, value in declarations.items())
+
+
 def apply_svg_edits(graph, font, style):
     edit = graph.get("edit") or {}
     source = Path(edit.get("source_svg") or graph.get("source_svg") or "")
@@ -491,6 +525,8 @@ def apply_svg_edits(graph, font, style):
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     root = ET.fromstring(original_bytes, parser=parser)
     parent_map = {child: parent for parent in root.iter() for child in parent}
+    original_ids = {e.get("id") for e in root.iter() if e.get("id")}
+    removed_ids = set()
     change_log, errors = [], []
     for index, operation in enumerate(edit.get("operations") or [], 1):
         op = operation.get("op") or operation.get("action")
@@ -516,9 +552,15 @@ def apply_svg_edits(graph, font, style):
                 if extra is not text_nodes[0]:
                     extra.text = ""
             change = {"operation": oid, "target": target_id, "op": "set_text", "before": old, "after": value}
+            if "".join(target.itertext()) != value:
+                errors.append(f"{oid}: set_text postcondition failed for '{target_id}'")
         elif op in ("set_attribute", "set_style", "move", "remove"):
+            style_declarations = _parse_inline_style(target.get("style")) if op == "set_style" else {}
             if op == "set_style":
                 attributes = operation.get("attributes") or operation.get("style") or {}
+                if not isinstance(attributes, dict):
+                    errors.append(f"{oid}: set_style requires an attributes/style object")
+                    continue
             elif op == "set_attribute":
                 attributes = {operation.get("name"): operation.get("value")}
             elif op == "move":
@@ -530,7 +572,10 @@ def apply_svg_edits(graph, font, style):
                 if parent is None:
                     errors.append(f"{oid}: cannot remove SVG root")
                     continue
+                removed_ids.update(e.get("id") for e in target.iter() if e.get("id"))
                 parent.remove(target)
+                if _find_by_id(root, target_id) is not None:
+                    errors.append(f"{oid}: remove postcondition failed for '{target_id}'")
                 change_log.append({"file": "figure.svg", "operation": oid, "target": target_id, "op": "remove", "reason": "task-directed source-preserving edit"})
                 continue
             allowed = {"fill", "stroke", "stroke-width", "opacity", "transform", "x", "y", "dx", "dy", "width", "height", "font-size", "font-style", "font-weight", "d", "visibility"}
@@ -540,8 +585,25 @@ def apply_svg_edits(graph, font, style):
                     errors.append(f"{oid}: attribute '{name}' is not allowed")
                     continue
                 old = target.get(name)
-                target.set(name, str(value))
-                applied[name] = {"before": old, "after": str(value)}
+                if op == "set_style":
+                    old_css = style_declarations.get(name)
+                    requested = str(value).strip()
+                    keep_important = bool(old_css and "important" in old_css.casefold()) or "important" in requested.casefold()
+                    css_value = re.sub(r"\s*!important\s*$", "", requested, flags=re.I).strip()
+                    attribute_value = css_value
+                    if keep_important:
+                        css_value += " !important"
+                    style_declarations[name] = css_value
+                    target.set(name, attribute_value)
+                    target.set("style", _serialize_inline_style(style_declarations))
+                    applied[name] = {"before": old, "after": attribute_value, "style_before": old_css, "style_after": css_value}
+                    if target.get(name) != attribute_value or _parse_inline_style(target.get("style")).get(name) != css_value:
+                        errors.append(f"{oid}: set_style postcondition failed for '{name}'")
+                else:
+                    target.set(name, str(value))
+                    applied[name] = {"before": old, "after": str(value)}
+                    if target.get(name) != str(value):
+                        errors.append(f"{oid}: {op} postcondition failed for '{name}'")
             change = {"operation": oid, "target": target_id, "op": op, "attributes": applied}
         else:
             errors.append(f"{oid}: unsupported operation '{op}'")
@@ -550,7 +612,17 @@ def apply_svg_edits(graph, font, style):
         change_log.append(change)
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     svg_text = ET.tostring(root, encoding="unicode", xml_declaration=False)
-    metadata = {"canvas": {"width": root.get("width"), "height": root.get("height")}, "nodes": {}, "overlaps": [], "overflows": [], "data_map": [], "renderer": "source_preserving_svg_edit", "source_sha256": hashlib.sha256(original_bytes).hexdigest(), "edit_errors": errors, "source_path": str(source), "preserved_ids": [e.get("id") for e in root.iter() if e.get("id")]}
+    output_ids = {e.get("id") for e in root.iter() if e.get("id")}
+    missing_source_ids = sorted(original_ids - removed_ids - output_ids)
+    metadata = {
+        "canvas": {"width": root.get("width"), "height": root.get("height")},
+        "nodes": {}, "overlaps": [], "overflows": [], "data_map": [],
+        "renderer": "source_preserving_svg_edit",
+        "source_sha256": hashlib.sha256(original_bytes).hexdigest(),
+        "edit_errors": errors, "source_path": str(source),
+        "preserved_ids": sorted(output_ids), "missing_source_ids": missing_source_ids,
+        "raster_replacement_added": any(e.tag.split("}")[-1] == "image" for e in root.iter()) and not any(e.tag.split("}")[-1] == "image" for e in ET.fromstring(original_bytes).iter()),
+    }
     return svg_text, metadata, change_log
 
 
