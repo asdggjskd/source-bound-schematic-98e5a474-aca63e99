@@ -151,6 +151,75 @@ def _pdf_pages(path: Path, timeout=180):
     return [], errors
 
 
+def _pdf_page_choices(case, pages, limit=12):
+    if not pages:
+        return []
+    if len(pages) <= 8:
+        return list(range(1, len(pages) + 1))
+    case_text = json.dumps(case, ensure_ascii=False)
+    targets = set(re.findall(r"(?i)(?:fig(?:ure)?\.?|图)\s*0*(\d{1,3})", case_text))
+    def score_page(text):
+        best = 3
+        for target in targets:
+            if re.search(r"(?i)(?:fig(?:ure)?\.?|图)\s*0*" + re.escape(target) + r"(?!\d)", text):
+                best = 0 if re.search(r"(?i)(?:fig(?:ure)?\.?|图)\s*0*" + re.escape(target) + r"\s*[:.]", text) else 1
+                break
+        if best == 3 and re.search(r"(?i)(?:fig(?:ure)?\.?|图)\s*\d{1,3}\s*[:.]", text):
+            best = 2
+        return best
+    ranked = sorted(((score_page(text), index + 1) for index, text in enumerate(pages)), key=lambda item: (item[0], item[1]))
+    selected = set()
+    for score, page in ranked:
+        if score == 3 and selected:
+            continue
+        for candidate in ((page - 1, page, page + 1) if score <= 1 else (page,)):
+            if 1 <= candidate <= len(pages) and len(selected) < limit:
+                selected.add(candidate)
+        if len(selected) >= limit:
+            break
+    if not selected:
+        selected.update(range(1, min(limit, len(pages)) + 1))
+    return sorted(selected)
+
+
+def _render_pdf_page_previews(path: Path, page_numbers, work_dir, deadline=None):
+    if not page_numbers or work_dir is None:
+        return [], []
+    output_dir = Path(work_dir) / "source-pages"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", path.stem).strip("-") or "source"
+    prefix_name = f"{safe_stem}-{sha256_file(path)[:10]}"
+    pdftoppm = shutil.which("pdftoppm")
+    rendered, errors = [], []
+    document = None
+    for page in page_numbers:
+        if deadline is not None and time.monotonic() >= deadline:
+            errors.append("PDF page preview rendering stopped at the internal time budget.")
+            break
+        prefix = output_dir / f"{prefix_name}-page-{page}"
+        target = Path(str(prefix) + ".png")
+        try:
+            if not target.is_file() or target.stat().st_size < 1024:
+                if pdftoppm:
+                    remaining = max(1, min(90, deadline - time.monotonic())) if deadline is not None else 90
+                    proc = subprocess.run([pdftoppm, "-f", str(page), "-l", str(page), "-singlefile", "-r", "160", "-png", str(path), str(prefix)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=remaining)
+                    if proc.returncode:
+                        raise RuntimeError(_decode(proc.stderr)[:400])
+                else:
+                    if document is None:
+                        import fitz
+                        document = fitz.open(str(path))
+                    pix = document[page - 1].get_pixmap(matrix=fitz.Matrix(160 / 72, 160 / 72), alpha=False)
+                    pix.save(str(target))
+            if target.is_file():
+                rendered.append({"page": page, "path": str(target.resolve()), "dpi": 160, "sha256": sha256_file(target)})
+        except Exception as exc:
+            errors.append(f"page {page}: {type(exc).__name__}: {exc}")
+    if document is not None:
+        document.close()
+    return rendered, errors
+
+
 def _table_from_rows(source: str, rows, header=True, sheet=None):
     rows = list(rows)
     if not rows:
@@ -290,7 +359,7 @@ def _collect_references(value, case_dir: Path, found: set, inline: list, missing
             inline.append({"source": label, "text": value})
 
 
-def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None, deadline=None):
+def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None, deadline=None, work_dir=None):
     case_dir = case_path.parent
     files, inline, missing_references = set(), [], []
     for key in ("materials", "inputs", "files", "resources", "artifacts", "sources", "task", "prompt", "instruction"):
@@ -344,6 +413,10 @@ def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None
                         manifest["segments"].append({"source": path.name, "source_path": str(path), "page": page, "text": text})
                 record["pdf_pages"] = [{"page": page, "text_characters": len(text.strip())} for page, text in enumerate(pages, 1)]
                 record["visual_review_required"] = True
+                choices = _pdf_page_choices(case, pages)
+                previews, preview_errors = _render_pdf_page_previews(path, choices, work_dir, deadline=deadline)
+                record["rendered_pages"] = previews
+                manifest["errors"].extend({"source": path.name, "error": f"PDF page preview: {error}"} for error in preview_errors)
             elif suffix in TEXT_SUFFIXES or suffix == ".svg":
                 text = _decode(path.read_bytes())
                 if suffix == ".svg":
