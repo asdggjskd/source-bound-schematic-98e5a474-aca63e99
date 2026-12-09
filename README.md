@@ -17,7 +17,7 @@ python3 /skills/weekly-skill/run.py --case /input/case.json --out /app/output --
 
 - `schematic / mechanism / process`：`nodes + edges + zones`。节点有稳定 ID、原始标签、类型与证据；边明确 `src/dst/kind/direction`。机制图可指定区室、层级和位置；流程图保留分支、反馈和时序。
 - `chart`：`chart + series + rows`，或 `panels[]` 多面板。每行保留 `x/y/err/n` 与逐字段来源。柱、线、散点、误差线、图例、坐标轴和 `data_map.json` 共用同一份数据。缺失值不置零，不自动插值、换算或统计。
-- `edit`：`edit.source_svg + operations`。操作按元素 ID 执行 `set_text / set_attribute / set_style / move / remove`；原输入不改写，未触及的 ID、图层、defs、样式和文本保留。每次操作记录前后值及源文件哈希。
+- `edit`：`edit.source_svg + operations`。操作按元素 ID 执行 `set_text / set_attribute / set_style / move / remove`；原输入不改写，未触及的 ID、图层、defs、样式和文本保留。`set_style` 同步更新内联 CSS 与 presentation attribute，避免被原有 `style` 覆盖；每次操作记录前后值、后置条件及源文件哈希。
 
 `contract_values` 仅用于标准结果骨架未覆盖的 organizer 自定义字段，值必须来自真实结果。不得借该字段绕过证据或状态校验。
 
@@ -30,7 +30,18 @@ python3 /skills/weekly-skill/run.py --case /input/case.json --out /app/output --
 - `data_map.json`：图元到面板、系列、源行和证据的映射；
 - `materials.json`：页/段文本、原始表格单元格、图片登记、可编辑源及解析异常；
 - `probe.json`：实际 Python 库、外部命令和选中字体；
+- `visual_review.json`：Agent 实际查看源图页或图片后的来源、页码、区域和观察记录；未查看时为空，不自动充当科学证据；
 - `result.json`：标准骨架、原始 `output_contract` 全部根字段、逐元素证据、验证、修改记录、不确定性和缺失信息。
+
+## PDF 源图视觉复核
+
+`materials.json` 为 PDF 登记每页文本字符数，但文本提取不能恢复图中箭头、区室、分支和反馈。凡科学关系来自图页，Agent 必须先渲染并查看完整页面，再查看目标 panel 的局部放大图，例如：
+
+```bash
+pdftoppm -f N -l N -singlefile -r 200 -png SOURCE.pdf /app/work/source-page-N
+```
+
+caption 用于定位和交叉核对，不能代替源图。实际查看后在 `graph.visual_review[]` 记录来源、页码、区域与观察；该记录只补充审计，不替代文字或表格证据。图表数值优先使用实际源数据，像素估读仅在任务明确要求数字化时使用，并须标记近似值和不确定性。
 
 ## 证据与状态
 
