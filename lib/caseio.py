@@ -342,6 +342,8 @@ def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None
                 for page, text in enumerate(pages, 1):
                     if text.strip():
                         manifest["segments"].append({"source": path.name, "source_path": str(path), "page": page, "text": text})
+                record["pdf_pages"] = [{"page": page, "text_characters": len(text.strip())} for page, text in enumerate(pages, 1)]
+                record["visual_review_required"] = True
             elif suffix in TEXT_SUFFIXES or suffix == ".svg":
                 text = _decode(path.read_bytes())
                 if suffix == ".svg":
@@ -364,6 +366,7 @@ def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None
                     table["source_path"] = str(path)
                 manifest["tables"].extend(tables)
             elif suffix in IMAGE_SUFFIXES:
+                record["visual_review_required"] = True
                 manifest["images"].append(record.copy())
         except Exception as exc:
             manifest["errors"].append({"source": path.name, "path": str(path), "error": f"{type(exc).__name__}: {exc}"})
@@ -371,4 +374,6 @@ def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None
         manifest["errors"].append({"source": "case", "error": "No usable source material was located."})
     if manifest["images"]:
         manifest["notes"].append("Image inputs are registered but not interpreted automatically; inspect the actual image before using it.")
+    if any(f.get("suffix") == ".pdf" for f in manifest["files"]):
+        manifest["notes"].append("PDF text extraction does not capture graphical arrow semantics; render and inspect the relevant full source pages and panels before encoding visual relationships.")
     return manifest
