@@ -85,6 +85,47 @@ def collect_evidence(graph):
                 for evidence in as_evidence_list(annotation.get("evidence")):
                     items.append(_base_item(evidence, f"annotation {annotation.get('text', aid)}", f"{panel_id}/{aid}", "annotation", label=annotation.get("text")))
         return items
+    if graph.get("panels"):
+        for panel_index, panel in enumerate(graph.get("panels") or [], 1):
+            pid = str(panel.get("id") or f"panel-{panel_index}")
+            if panel.get("title"):
+                for evidence in as_evidence_list(panel.get("evidence")):
+                    items.append(_base_item(evidence, f"panel title {panel.get('title')}", f"{pid}:title", "panel", label=panel.get("title")))
+            for node in panel.get("nodes") or panel.get("entities") or []:
+                nid = str(node.get("id", ""))
+                label = node.get("label", node.get("name", ""))
+                for evidence in as_evidence_list(node.get("evidence")):
+                    items.append(_base_item(evidence, f"scientific entity {label}", nid, "entity", label=label))
+            for zone in panel.get("zones") or []:
+                zid = f"{pid}/{zone.get('id', '')}"
+                label = zone.get("label", zone.get("id", ""))
+                for evidence in as_evidence_list(zone.get("evidence")):
+                    items.append(_base_item(evidence, f"compartment {label}", zid, "entity", label=label))
+            for edge_index, edge in enumerate(panel.get("edges") or panel.get("relations") or [], 1):
+                eid = str(edge.get("id") or f"edge-{panel_index}-{edge_index}")
+                src, dst = edge.get("src", edge.get("source")), edge.get("dst", edge.get("target"))
+                direction = edge.get("direction") or ("bidirectional" if edge.get("kind") == "bind" else "forward")
+                arrow = "<->" if direction == "bidirectional" else "<-" if direction == "reverse" else "->"
+                claim = f"relationship {src} {arrow} {dst}; kind={edge.get('kind', 'missing')}"
+                for evidence in as_evidence_list(edge.get("evidence")):
+                    items.append(_base_item(evidence, claim, eid, "relationship"))
+            for annotation_index, annotation in enumerate(panel.get("annotations") or [], 1):
+                aid = str(annotation.get("id") or f"annotation-{panel_index}-{annotation_index}")
+                for evidence in as_evidence_list(annotation.get("evidence")):
+                    items.append(_base_item(evidence, f"annotation {annotation.get('text', aid)}", aid, "annotation", label=annotation.get("text")))
+        for index, edge in enumerate(graph.get("edges") or graph.get("relations") or [], 1):
+            eid = str(edge.get("id") or f"cross-edge-{index}")
+            src, dst = edge.get("src", edge.get("source")), edge.get("dst", edge.get("target"))
+            direction = edge.get("direction") or ("bidirectional" if edge.get("kind") == "bind" else "forward")
+            arrow = "<->" if direction == "bidirectional" else "<-" if direction == "reverse" else "->"
+            claim = f"relationship {src} {arrow} {dst}; kind={edge.get('kind', 'missing')}"
+            for evidence in as_evidence_list(edge.get("evidence")):
+                items.append(_base_item(evidence, claim, eid, "relationship"))
+        for index, annotation in enumerate(graph.get("annotations") or [], 1):
+            aid = str(annotation.get("id") or f"annotation-{index}")
+            for evidence in as_evidence_list(annotation.get("evidence")):
+                items.append(_base_item(evidence, f"annotation {annotation.get('text', aid)}", aid, "annotation", label=annotation.get("text")))
+        return items
     for node in graph.get("nodes") or graph.get("entities") or []:
         nid = str(node.get("id", ""))
         label = node.get("label", node.get("name", ""))
@@ -181,6 +222,9 @@ def check_evidence_item(item, manifest):
     if is_table:
         if item.get("row") is None:
             result["detail"] = "A physical table row is required; column-only wildcard matching is disabled."
+            return result
+        if item.get("element_type") == "data" and not (item.get("field") or item.get("column")):
+            result["detail"] = "Plotted data require an exact row and column; whole-row numeric borrowing is disabled."
             return result
         for table in manifest.get("tables", []):
             if not _same_source(item.get("source"), table.get("source"), table.get("source_path")):
