@@ -222,11 +222,18 @@ def check_evidence_item(item, manifest):
         role = item.get("role")
         value_context = matched_context if matched_context is not None else quote
         if role in ("y", "err", "n"):
-            result["value_match"] = _numeric_in_quote(item.get("value"), value_context)
+            quoted_value = _numeric_in_quote(item.get("value"), quote)
+            context_value = _numeric_in_quote(item.get("value"), value_context)
+            result["value_match"] = quoted_value if value_context == quote else bool(quoted_value and context_value)
         elif role == "x":
             value = item.get("value")
             numeric_x = isinstance(value, (int, float)) and not isinstance(value, bool) or bool(re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", str(value)))
-            result["value_match"] = _numeric_in_quote(value, value_context) if numeric_x else _category_in_quote(value, value_context, bool(item.get("field") or item.get("column")))
+            if numeric_x:
+                quoted_value = _numeric_in_quote(value, quote)
+                context_value = _numeric_in_quote(value, value_context)
+                result["value_match"] = quoted_value if value_context == quote else bool(quoted_value and context_value)
+            else:
+                result["value_match"] = _category_in_quote(value, value_context, bool(item.get("field") or item.get("column")))
     if not result["source_match"]:
         result["detail"] = "Quote was not found at the stated source and precise locator."
     elif result["label_match"] is False:
