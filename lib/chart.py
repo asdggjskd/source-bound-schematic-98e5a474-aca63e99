@@ -120,7 +120,12 @@ def render_chart(graph, font, style):
                 legend_x = px + 88
                 legend_y += 22
                 legend_rows += 1
-            builder.add("legend", _line(legend_x, legend_y, legend_x + 24, legend_y, id=f"legend-swatch-{pid}-{sid}", stroke=color, stroke_width=3))
+            if chart_type == "bar":
+                builder.add("legend", _rect(legend_x, legend_y - 6, 24, 12, id=f"legend-swatch-{pid}-{sid}", fill=color, fill_opacity=0.88, stroke=color, stroke_width=0.8))
+            else:
+                builder.add("legend", _line(legend_x, legend_y, legend_x + 24, legend_y, id=f"legend-swatch-{pid}-{sid}", stroke=color, stroke_width=3 if chart_type == "line" else 0))
+                shape = series.get("marker") or ("circle", "square", "triangle")[series_index % 3]
+                builder.add("legend", _point_shape(f"legend-marker-{pid}-{sid}", legend_x + 12, legend_y, 4.5, color, shape))
             builder.add("legend", _text(legend_x + 31, legend_y + 4, name, id=f"legend-label-{pid}-{sid}", font_size=12))
             legend_x += item_width
         plot_left, plot_right = px + 88, px + pw - 32
@@ -238,7 +243,7 @@ def render_chart(graph, font, style):
             aid = str(annotation.get("id") or f"annotation-{annotation_index}")
             ax = annotation.get("x")
             ay = annotation.get("y")
-            x = xpix(ax) if ax is not None and (numeric_x or str(ax) in categories) else plot_left + 12
+            x = xpix(ax) if ax is not None and ((numeric_x and _number(ax) is not None) or (not numeric_x and str(ax) in categories)) else plot_left + 12
             y = ypix(ay) if _number(ay) is not None else plot_top + 18 + (annotation_index - 1) * 20
             builder.add("annotations", _text(x, y - 9, annotation.get("text", ""), id=f"{_safe(pid)}-{_safe(aid)}", text_anchor="middle", font_size=12, font_weight="bold", fill=annotation.get("color", "#5D6B82")))
         scales.append({"panel": pid, "type": chart_type, "x_scale": "linear" if numeric_x else "category", "x_range": [x_low, x_high] if numeric_x else categories, "y_range": [y_low, y_high], "y_ticks": y_ticks})
