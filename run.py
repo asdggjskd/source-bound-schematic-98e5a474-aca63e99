@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
+from importlib import metadata as importlib_metadata
 import json
 import os
 from pathlib import Path
@@ -32,10 +34,23 @@ def dump_json(path: Path, value):
 def environment_probe(font=None):
     modules = ("PIL", "fontTools", "cairosvg", "fitz", "pymupdf", "matplotlib", "lxml", "yaml", "jsonschema", "pandas", "numpy", "openpyxl")
     commands = ("libreoffice", "soffice", "pdftotext", "pdftoppm", "pdffonts", "rsvg-convert", "fc-list", "tesseract")
+    versions = {}
+    for distribution in ("Pillow", "fonttools", "CairoSVG", "PyMuPDF", "matplotlib", "lxml", "PyYAML", "jsonschema", "pandas", "numpy", "openpyxl"):
+        try:
+            versions[distribution] = importlib_metadata.version(distribution)
+        except importlib_metadata.PackageNotFoundError:
+            versions[distribution] = None
+    code_files = [ROOT / "run.py", ROOT / "SKILL.md"] + sorted((ROOT / "lib").glob("*.py")) + sorted((ROOT / "schema").glob("*.json")) + sorted((ROOT / "templates").glob("*.json"))
+    code_hash = hashlib.sha256()
+    for path in code_files:
+        if path.is_file():
+            code_hash.update(path.relative_to(ROOT).as_posix().encode("utf-8") + b"\0" + path.read_bytes())
     return {
         "python": sys.version,
         "platform": platform.platform(),
         "modules": {name: bool(importlib.util.find_spec(name)) for name in modules},
+        "module_versions": versions,
+        "code_sha256": code_hash.hexdigest(),
         "commands": {name: shutil.which(name) for name in commands},
         "selected_font": font,
         "cwd": os.getcwd(),
@@ -198,7 +213,9 @@ def run(args):
         if contract is None:
             result["missing_information"].append({"field": "output_contract", "reason": "case.json has no output_contract/contract/contracts/spec."})
         task_path = Path(args.task).resolve() if args.task else None
-        manifest = caseio.prepare_materials(case, case_path, task_path, deadline=deadline)
+        work_dir = Path("/app/work") if Path("/app/work").is_dir() else out.parent / "work"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        manifest = caseio.prepare_materials(case, case_path, task_path, deadline=deadline, work_dir=work_dir)
         dump_json(out / "materials.json", manifest)
         if manifest.get("errors"):
             result["parse"]["status"] = "partial"
@@ -247,8 +264,12 @@ def run(args):
                 target.unlink()
         dump_json(out / "brief.json", _brief(graph, manifest, names))
         dump_json(out / "graph.json", graph)
-        nodes = graph.get("nodes") or graph.get("entities") or []
-        edges = graph.get("edges") or graph.get("relations") or []
+        if graph.get("panels") and (graph.get("kind") or graph.get("diagram_type")) != "chart":
+            nodes = [node for panel in graph.get("panels") or [] for node in (panel.get("nodes") or panel.get("entities") or [])]
+            edges = list(graph.get("edges") or graph.get("relations") or []) + [edge for panel in graph.get("panels") or [] for edge in (panel.get("edges") or panel.get("relations") or [])]
+        else:
+            nodes = graph.get("nodes") or graph.get("entities") or []
+            edges = graph.get("edges") or graph.get("relations") or []
         dump_json(out / "entities.json", nodes)
         dump_json(out / "relations.json", edges)
         structural_checks, critical, graph_uncertainty = verify.structural_validation(graph)
