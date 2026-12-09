@@ -297,6 +297,9 @@ def run(args):
         result["data_map"] = metadata.get("data_map") or []
         result["layout"] = {"canvas": metadata.get("canvas"), "overlaps": metadata.get("overlaps"), "overflows": metadata.get("overflows")}
         result["chart_scales"] = metadata.get("chart_scales") or []
+        result["visual_review"] = graph.get("visual_review") or []
+        dump_json(out / "visual_review.json", result["visual_review"])
+        result["verification"].extend(verify.visual_review_validation(graph, manifest))
         if metadata.get("source_sha256"):
             result["edit_provenance"] = {"source_svg": metadata.get("source_path"), "source_sha256": metadata.get("source_sha256"), "preserved_ids": metadata.get("preserved_ids")}
         contract_missing = apply_contract(result, contract, graph)
