@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import hashlib
 import math
 from pathlib import Path
 import re
@@ -218,6 +219,29 @@ def evidence_validation(graph, evidence_items):
     return checks, covered == len(expected) and all_valid
 
 
+def visual_review_validation(graph, manifest):
+    records = graph.get("visual_review") or []
+    checks = []
+    files = manifest.get("files", [])
+    for index, review in enumerate(records, 1):
+        source = str(review.get("source", ""))
+        matches = [f for f in files if Path(f.get("name", "")).name.casefold() == Path(source).name.casefold()]
+        if len(matches) > 1:
+            normalized = source.replace("/", "\\").casefold()
+            matches = [f for f in matches if str(f.get("path", "")).replace("/", "\\").casefold().endswith(normalized)]
+        source_ok = len(matches) == 1
+        page = review.get("page")
+        page_ok = True
+        if source_ok and matches[0].get("suffix") == ".pdf":
+            known_pages = matches[0].get("pdf_pages", [])
+            page_ok = any(str(p.get("page")) == str(page) for p in known_pages) if known_pages else (str(page).isdigit() and int(page) > 0)
+        hash_ok = source_ok and (not review.get("sha256") or review.get("sha256") == matches[0].get("sha256"))
+        findings = review.get("findings") or review.get("observations")
+        ok = source_ok and page_ok and hash_ok and bool(findings)
+        checks.append(_check(f"Visual source review {index}", ok, f"source={source}; page={page}; source_ok={source_ok}; page_ok={page_ok}; hash_ok={hash_ok}; findings_recorded={bool(findings)}"))
+    return checks
+
+
 def svg_validation(svg_path: Path, graph, metadata):
     checks = []
     try:
@@ -247,6 +271,11 @@ def svg_validation(svg_path: Path, graph, metadata):
         checks.append(_check("Every rendered data mark maps to SVG", not missing, f"marks={len(rendered)}, missing={missing}"))
     if kind == "edit":
         checks.append(_check("Source-preserving edit operations resolved", not metadata.get("edit_errors"), metadata.get("edit_errors") or "all targets resolved"))
+        checks.append(_check("Untouched source IDs remain present", not metadata.get("missing_source_ids"), metadata.get("missing_source_ids") or "all non-removed source IDs preserved"))
+        checks.append(_check("No raster replacement was introduced", not metadata.get("raster_replacement_added"), "editable source elements retained"))
+        source_path = Path(metadata.get("source_path", ""))
+        source_unchanged = source_path.is_file() and hashlib.sha256(source_path.read_bytes()).hexdigest() == metadata.get("source_sha256")
+        checks.append(_check("Original editable source remains unchanged", source_unchanged, str(source_path)))
     checks.append(_check("Node layout has no overlaps", not metadata.get("overlaps"), metadata.get("overlaps") or "none"))
     checks.append(_check("Text and nodes remain inside canvas", not metadata.get("overflows"), metadata.get("overflows") or "none"))
     return checks
