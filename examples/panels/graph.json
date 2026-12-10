@@ -1,0 +1,37 @@
+{
+  "kind": "mechanism",
+  "title": "Synthetic condition panels",
+  "canvas": {"width": 1400},
+  "layout": {"columns": 2, "orientation": "LR"},
+  "panels": [
+    {
+      "id": "p1",
+      "label": "A",
+      "title": "Control state",
+      "evidence": {"source": "source.md", "paragraph": 3, "quote": "Control state: Kinase A activates Protein B. Control compartment contains Kinase A and Protein B."},
+      "zones": [{"id": "compartment", "label": "Control compartment", "evidence": {"source": "source.md", "paragraph": 3, "quote": "Control state: Kinase A activates Protein B. Control compartment contains Kinase A and Protein B."}}],
+      "nodes": [
+        {"id": "ka1", "label": "Kinase A", "type": "protein", "zone": "compartment", "rank": 0, "evidence": {"source": "source.md", "paragraph": 3, "quote": "Control state: Kinase A activates Protein B. Control compartment contains Kinase A and Protein B."}},
+        {"id": "pb1", "label": "Protein B", "type": "protein", "zone": "compartment", "rank": 1, "evidence": {"source": "source.md", "paragraph": 3, "quote": "Control state: Kinase A activates Protein B. Control compartment contains Kinase A and Protein B."}}
+      ],
+      "edges": [{"id": "act1", "src": "ka1", "dst": "pb1", "kind": "activate", "direction": "forward", "evidence": {"source": "source.md", "paragraph": 3, "quote": "Control state: Kinase A activates Protein B. Control compartment contains Kinase A and Protein B."}}]
+    },
+    {
+      "id": "p2",
+      "label": "B",
+      "title": "Stimulated state",
+      "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."},
+      "zones": [{"id": "compartment", "label": "Stimulated compartment", "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}}],
+      "nodes": [
+        {"id": "pb2", "label": "Protein B", "type": "protein", "zone": "compartment", "rank": 0, "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}},
+        {"id": "pc2", "label": "Protein C", "type": "protein", "zone": "compartment", "rank": 1, "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}},
+        {"id": "pd2", "label": "Protein D", "type": "protein", "zone": "compartment", "rank": 2, "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}}
+      ],
+      "edges": [
+        {"id": "inh2", "src": "pb2", "dst": "pc2", "kind": "inhibit", "direction": "forward", "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}},
+        {"id": "bind2", "src": "pc2", "dst": "pd2", "kind": "bind", "direction": "bidirectional", "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}}
+      ]
+    }
+  ],
+  "edges": [{"id": "transition", "src": "pb1", "dst": "pb2", "kind": "sequence", "direction": "forward", "evidence": {"source": "source.md", "paragraph": 4, "quote": "Stimulated state: Protein B inhibits Protein C. Protein C binds Protein D. Stimulated compartment contains Protein B, Protein C, and Protein D. Protein B in Control state precedes Protein B in Stimulated state."}}]
+}
