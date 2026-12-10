@@ -1,0 +1,33 @@
+{
+  "rgb-300dpi": {
+    "description": "Generic RGB raster/vector preflight; not a claim about a specific publisher.",
+    "dpi": 300,
+    "min_font_pt": 5.0,
+    "min_line_pt": 0.25,
+    "color_space": "RGB"
+  },
+  "single-column-85mm": {
+    "description": "Generic 85 mm single-column target with RGB 300 dpi raster output.",
+    "width_mm": 85,
+    "dpi": 300,
+    "min_font_pt": 5.0,
+    "min_line_pt": 0.25,
+    "color_space": "RGB"
+  },
+  "double-column-180mm": {
+    "description": "Generic 180 mm double-column target with RGB 300 dpi raster output.",
+    "width_mm": 180,
+    "dpi": 300,
+    "min_font_pt": 5.0,
+    "min_line_pt": 0.25,
+    "color_space": "RGB"
+  },
+  "cmyk-tiff-300dpi": {
+    "description": "Generic CMYK TIFF raster request; vector/PDF/PNG/EPS outputs remain RGB and are reported separately.",
+    "dpi": 300,
+    "min_font_pt": 5.0,
+    "min_line_pt": 0.25,
+    "color_space": "CMYK",
+    "requires_formats": ["tiff"]
+  }
+}
