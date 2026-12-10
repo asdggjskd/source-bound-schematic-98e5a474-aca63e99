@@ -349,10 +349,22 @@ def svg_validation(svg_path: Path, graph, metadata):
         checks.append(_check("Every entity has an editable text label", len(texts) >= len(nodes), f"labels={len(texts)}, entities={len(nodes)}"))
         relationship_paths = [element for element in elements if element.get("id", "").startswith("path-")]
         checks.append(_check("Relationship paths are unfilled strokes", bool(relationship_paths) and all(element.get("fill") == "none" for element in relationship_paths), f"paths={len(relationship_paths)}"))
+        edges = (list(graph.get("edges") or graph.get("relations") or []) + [edge for panel in graph.get("panels") or [] for edge in (panel.get("edges") or panel.get("relations") or [])]) if graph.get("panels") else (graph.get("edges") or graph.get("relations") or [])
+        expected_paths = [f"path-{str(edge.get('id') or f'edge-{index}')}" for index, edge in enumerate(edges, 1)]
+        missing_paths = [path_id for path_id in expected_paths if not any(element.get("id") == path_id for element in relationship_paths)]
+        checks.append(_check("Every relationship maps to its SVG path", not missing_paths, f"relationships={len(expected_paths)}, missing={missing_paths}"))
     if kind == "chart":
         rendered = [item for item in metadata.get("data_map", []) if item.get("rendered")]
         missing = [item["mark"] for item in rendered if not any(element.get("id") == item["mark"] for element in elements)]
         checks.append(_check("Every rendered data mark maps to SVG", not missing, f"marks={len(rendered)}, missing={missing}"))
+        for scale in metadata.get("chart_scales") or []:
+            pid = scale.get("panel")
+            series_ids = scale.get("series_ids") or []
+            missing_legend = [sid for sid in series_ids if not any(element.get("id") == f"legend-label-{pid}-{sid}" for element in elements)]
+            checks.append(_check(f"Legend series completeness: {pid}", not missing_legend, f"series={len(series_ids)}, missing={missing_legend}"))
+            colors = [str(color).casefold() for color in (scale.get("legend_colors") or [])]
+            duplicates = sorted({color for color in colors if colors.count(color) > 1})
+            checks.append({"check": f"Legend colors distinguish every series: {pid}", "result": "pass" if not duplicates else "warn", "detail": "unique automatic/user palette" if not duplicates else f"User-specified repeated colors require shape or label disambiguation: {duplicates}"})
     if kind == "edit":
         checks.append(_check("Source-preserving edit operations resolved", not metadata.get("edit_errors"), metadata.get("edit_errors") or "all targets resolved"))
         checks.append(_check("Untouched source IDs remain present", not metadata.get("missing_source_ids"), metadata.get("missing_source_ids") or "all non-removed source IDs preserved"))
