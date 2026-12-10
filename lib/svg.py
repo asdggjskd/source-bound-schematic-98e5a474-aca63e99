@@ -483,7 +483,7 @@ def render_concept(graph, font, style, panel_mode=False):
             required = max((sum(dimensions[str(n["id"])]["h"] + 22 for n in nodes if ranks[str(n["id"])] == rank) for rank in set(ranks.values())), default=0)
         title_space = style["canvas"]["title_height"] if graph.get("title") else 30
         margin = float(canvas.get("margin") or style["canvas"]["margin"])
-        height = max(520, int(required + title_space + style["canvas"]["legend_height"] + 2 * margin))
+        height = max(240 if panel_mode else 520, int(required + title_space + style["canvas"]["legend_height"] + 2 * margin))
     builder = SVGBuilder(width, height, graph.get("title"), font["family"])
     if not panel_mode:
         builder.add("background", _rect(0, 0, width, height, id="canvas-background", fill=style["colors"]["background"]))
@@ -596,6 +596,9 @@ def render_concept_panels(graph, font, style):
             all_boxes[nid] = {**box, "x": box["x"] + x, "y": box["y"] + content_y}
         overlaps.extend(item["metadata"].get("overlaps") or [])
         overflows.extend(f"{pid}:{value}" for value in item["metadata"].get("overflows") or [])
+    for nid, box in all_boxes.items():
+        if box["x"] - box["w"] / 2 < -0.5 or box["x"] + box["w"] / 2 > width + 0.5 or box["y"] - box["h"] / 2 < -0.5 or box["y"] + box["h"] / 2 > height + 0.5:
+            overflows.append(f"global-canvas:{nid}")
     top_edges = copy.deepcopy(graph.get("edges") or graph.get("relations") or [])
     orientation = (graph.get("layout") or {}).get("orientation", "LR").upper()
     if top_edges:
