@@ -12,6 +12,8 @@
     "verification": {"type": "array", "items": {"type": "object", "required": ["check", "result", "detail"]}},
     "change_log": {"type": "array"}, "missing_information": {"type": "array"}, "uncertainty": {"type": "array"},
     "visual_review": {"type": "array"}, "source_versions": {"type": "array"}, "data_map": {"type": "array"}, "export_attempts": {"type": "array"},
+    "export_compliance": {"type": "object", "properties": {"requested": {"type": "array"}, "produced": {"type": "array"}, "dpi": {"type": "integer"}, "color_space": {"type": "string"}, "journal_preset": {"type": ["string", "null"]}}},
+    "layout": {"type": "object"}, "chart_scales": {"type": "array"}, "edit_provenance": {"type": "object"},
     "contract_compliance": {"type": "array"}
   }
 }
