@@ -9,6 +9,8 @@ python3 run.py --case examples/concept/case.json --out /tmp/example-concept --pr
 python3 run.py --case examples/concept/case.json --out /tmp/example-concept --graph examples/concept/graph.json
 python3 run.py --case examples/chart/case.json --out /tmp/example-chart --graph examples/chart/graph.json
 python3 run.py --case examples/edit/case.json --out /tmp/example-edit --graph examples/edit/graph.json
+python3 run.py --case examples/panels/case.json --out /tmp/example-panels --graph examples/panels/graph.json
+python3 self_check.py --out /tmp/source-bound-self-check
 ```
 
-`concept` 演示显式关系与证据；`chart` 演示原始 CSV 单元格到图元的映射；`edit` 的 `source_svg.txt` 是为遵守文本包限制而使用的 SVG 文本示例，实际案例可直接指定真实 `.svg` 文件。每次输出均需查看 `result.json` 和真实渲染预览。
+`concept` 演示显式关系与证据；`chart` 演示原始 CSV 单元格到图元的映射；`panels` 演示区室命名空间、面板内关系和跨面板时序；`edit` 的 `source_svg.txt` 是为遵守文本包限制而使用的 SVG 文本示例，实际案例可直接指定真实 `.svg` 文件。每次输出均需查看 `result.json` 和真实渲染预览；`self_check.py` 现场运行全部示例并写出独立检查报告。
