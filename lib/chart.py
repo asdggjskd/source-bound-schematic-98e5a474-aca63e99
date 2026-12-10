@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import colorsys
 import re
 
 from .fonts import FontMetrics
@@ -61,6 +62,41 @@ def _safe(value):
     return value or "item"
 
 
+def _panel_colors(series_list, base_palette):
+    """Return one deterministic, non-repeating color per series.
+
+    Explicit source/user colors are respected. Automatic colors never wrap around
+    the base palette, which would make two legend classes visually identical.
+    """
+    used = {str(series.get("color")).casefold() for series in series_list if series.get("color")}
+    colors, generated = [], 0
+    for index, series in enumerate(series_list):
+        if series.get("color"):
+            color = str(series["color"])
+        else:
+            color = None
+            if index < len(base_palette):
+                candidate = str(base_palette[index])
+                if candidate.casefold() not in used:
+                    color = candidate
+            if color is None:
+                while True:
+                    # Golden-ratio hue spacing with alternating lightness keeps
+                    # large classifications distinct without random state.
+                    hue = (0.58 + generated * 0.618033988749895) % 1.0
+                    lightness = (0.42, 0.56, 0.34)[generated % 3]
+                    saturation = (0.58, 0.68, 0.48)[(generated // 3) % 3]
+                    rgb = colorsys.hls_to_rgb(hue, lightness, saturation)
+                    candidate = "#" + "".join(f"{round(channel * 255):02X}" for channel in rgb)
+                    generated += 1
+                    if candidate.casefold() not in used:
+                        color = candidate
+                        break
+        used.add(color.casefold())
+        colors.append(color)
+    return colors
+
+
 def _axis_label(chart, axis):
     label = str(chart.get(f"{axis}_label") or (chart.get("axes") or {}).get(axis, {}).get("label") or "")
     unit = str(chart.get(f"{axis}_unit") or (chart.get("axes") or {}).get(axis, {}).get("unit") or "")
@@ -82,7 +118,7 @@ def render_chart(graph, font, style):
     canvas = graph.get("canvas") or {}
     multi = len(panels) > 1
     width = int(canvas.get("width") or (1600 if multi else style["canvas"]["width"]))
-    columns = 2 if multi else 1
+    columns = min(len(panels), max(1, int((graph.get("layout") or {}).get("columns") or (2 if multi else 1))))
     rows_count = math.ceil(len(panels) / columns)
     height = int(canvas.get("height") or max(style["canvas"]["height"], 420 * rows_count + 120))
     builder = SVGBuilder(width, height, graph.get("title"), font["family"])
@@ -109,12 +145,13 @@ def render_chart(graph, font, style):
             builder.add("labels", _text(px + 12, py + 28, panel_label, id=f"panel-label-{pid}", font_size=20, font_weight="bold"))
         if panel_title:
             builder.add("labels", _text(px + 46, py + 27, panel_title, id=f"panel-title-{pid}", font_size=17, font_weight="bold"))
-        # The legend is generated from the same series array that drives marks.
+        # The legend and marks share one non-repeating panel color assignment.
+        panel_colors = _panel_colors(series_list, style["palette"])
         legend_x, legend_y, legend_rows = px + 88, py + 55, 1
         for series_index, series in enumerate(series_list):
             sid = str(series.get("id") or f"series-{series_index + 1}")
             name = str(series.get("name") or sid)
-            color = series.get("color") or style["palette"][series_index % len(style["palette"])]
+            color = panel_colors[series_index]
             item_width = metrics.width(name, 12) + 44
             if legend_x + item_width > px + pw - 24:
                 legend_x = px + 88
@@ -123,7 +160,8 @@ def render_chart(graph, font, style):
             if chart_type == "bar":
                 builder.add("legend", _rect(legend_x, legend_y - 6, 24, 12, id=f"legend-swatch-{pid}-{sid}", fill=color, fill_opacity=0.88, stroke=color, stroke_width=0.8))
             else:
-                builder.add("legend", _line(legend_x, legend_y, legend_x + 24, legend_y, id=f"legend-swatch-{pid}-{sid}", stroke=color, stroke_width=3 if chart_type == "line" else 0))
+                if chart_type == "line":
+                    builder.add("legend", _line(legend_x, legend_y, legend_x + 24, legend_y, id=f"legend-swatch-{pid}-{sid}", stroke=color, stroke_width=3))
                 shape = series.get("marker") or ("circle", "square", "triangle")[series_index % 3]
                 builder.add("legend", _point_shape(f"legend-marker-{pid}-{sid}", legend_x + 12, legend_y, 4.5, color, shape))
             builder.add("legend", _text(legend_x + 31, legend_y + 4, name, id=f"legend-label-{pid}-{sid}", font_size=12))
@@ -191,7 +229,7 @@ def render_chart(graph, font, style):
             builder.add("labels", _text(plot_left - 63, (plot_top + plot_bottom) / 2, y_label, id=f"axis-label-{pid}-y", text_anchor="middle", font_size=14, font_weight="bold", transform=f"rotate(-90 {num(plot_left - 63)} {num((plot_top + plot_bottom) / 2)})"))
         for series_index, series in enumerate(series_list):
             sid = str(series.get("id") or f"series-{series_index + 1}")
-            color = series.get("color") or style["palette"][series_index % len(style["palette"])]
+            color = panel_colors[series_index]
             shape = series.get("marker") or ("circle", "square", "triangle")[series_index % 3]
             line_segments, current_segment = [], []
             rows = series.get("rows") or []
@@ -232,6 +270,20 @@ def render_chart(graph, font, style):
                         current_segment.append((cx, cy))
                 builder.add("nodes", f'<g id="group-{mark_id}" data-panel="{esc(pid)}" data-series="{esc(sid)}" data-source-row="{row_index}">' + "".join(mark_content) + "</g>")
             if chart_type == "line":
+                if numeric_x:
+                    # A quantitative x axis defines the line order; source-table
+                    # row order must not invent a backward trend. Missing y values
+                    # retain their x position and break the ordered polyline.
+                    ordered = [(float(row.get("x")), row_index, row) for row_index, row in enumerate(rows, 1) if _number(row.get("x")) is not None]
+                    ordered.sort(key=lambda item: (item[0], item[1]))
+                    line_segments, current_segment = [], []
+                    for _, _, data_row in ordered:
+                        if _number(data_row.get("y")) is None:
+                            if current_segment:
+                                line_segments.append(current_segment)
+                                current_segment = []
+                        else:
+                            current_segment.append((xpix(data_row.get("x")), ypix(data_row.get("y"))))
                 if current_segment:
                     line_segments.append(current_segment)
                 for segment_index, segment in enumerate(line_segments, 1):
@@ -246,6 +298,6 @@ def render_chart(graph, font, style):
             x = xpix(ax) if ax is not None and ((numeric_x and _number(ax) is not None) or (not numeric_x and str(ax) in categories)) else plot_left + 12
             y = ypix(ay) if _number(ay) is not None else plot_top + 18 + (annotation_index - 1) * 20
             builder.add("annotations", _text(x, y - 9, annotation.get("text", ""), id=f"{_safe(pid)}-{_safe(aid)}", text_anchor="middle", font_size=12, font_weight="bold", fill=annotation.get("color", "#5D6B82")))
-        scales.append({"panel": pid, "type": chart_type, "x_scale": "linear" if numeric_x else "category", "x_range": [x_low, x_high] if numeric_x else categories, "y_range": [y_low, y_high], "y_ticks": y_ticks})
+        scales.append({"panel": pid, "type": chart_type, "x_scale": "linear" if numeric_x else "category", "x_range": [x_low, x_high] if numeric_x else categories, "y_range": [y_low, y_high], "y_ticks": y_ticks, "line_order": "ascending_numeric_x" if chart_type == "line" and numeric_x else "source_category_order", "series_ids": [str(series.get("id") or f"series-{index + 1}") for index, series in enumerate(series_list)], "legend_colors": panel_colors})
     metadata = {"canvas": {"width": width, "height": height}, "nodes": {}, "overlaps": [], "overflows": overflows, "data_map": data_map, "chart_scales": scales, "renderer": "editable_source_value_chart"}
     return builder.render(), metadata, []
