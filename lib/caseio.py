@@ -100,18 +100,20 @@ def contract_fields(contract):
 
 def requested_filenames(contract, graph=None):
     names = {"svg": "figure.svg", "pdf": "figure.pdf", "png": "figure.png"}
-    for ext in names:
+    for ext in ("svg", "pdf", "png", "eps", "tiff", "tif"):
         candidate = (graph or {}).get("filenames", {}).get(ext)
         if candidate:
-            names[ext] = Path(str(candidate)).name
+            names["tiff" if ext == "tif" else ext] = Path(str(candidate)).name
     for field in contract_fields(contract):
         key = field["key"].lower()
         candidate = field.get("const") or field.get("filename") or field.get("path")
-        if not isinstance(candidate, str):
-            continue
-        suffix = Path(candidate).suffix.lower().lstrip(".")
-        if suffix in names and (suffix in key or field.get("const") or field.get("filename")):
-            names[suffix] = Path(candidate).name
+        candidates = candidate if isinstance(candidate, list) else [candidate]
+        for item in candidates:
+            if not isinstance(item, str):
+                continue
+            suffix = Path(item).suffix.lower().lstrip(".")
+            if suffix in ("svg", "pdf", "png", "eps", "tiff", "tif") and (suffix in key or field.get("const") or field.get("filename")):
+                names["tiff" if suffix == "tif" else suffix] = Path(item).name
     return names
 
 
@@ -220,7 +222,34 @@ def _render_pdf_page_previews(path: Path, page_numbers, work_dir, deadline=None)
     return rendered, errors
 
 
-def _table_from_rows(source: str, rows, header=True, sheet=None):
+def _pdf_contact_sheet(rendered, output_dir, prefix_name):
+    """Build a navigation-only page index; full pages remain the visual evidence."""
+    if len(rendered) < 2:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        columns = min(3, len(rendered))
+        rows = (len(rendered) + columns - 1) // columns
+        cell_w, cell_h, label_h = 420, 330, 34
+        sheet = Image.new("RGB", (columns * cell_w, rows * (cell_h + label_h)), "white")
+        draw = ImageDraw.Draw(sheet)
+        for index, item in enumerate(rendered):
+            col, row = index % columns, index // columns
+            x, y = col * cell_w, row * (cell_h + label_h)
+            with Image.open(item["path"]) as source:
+                image = source.convert("RGB")
+                image.thumbnail((cell_w - 16, cell_h - 16), Image.Resampling.LANCZOS)
+                sheet.paste(image, (x + (cell_w - image.width) // 2, y + 8 + (cell_h - 16 - image.height) // 2))
+            draw.rectangle((x, y, x + cell_w - 1, y + cell_h + label_h - 1), outline="#A7B1C2", width=1)
+            draw.text((x + 12, y + cell_h + 8), f"Page {item['page']}", fill="#172033")
+        target = Path(output_dir) / f"{prefix_name}-contact.png"
+        sheet.save(target, dpi=(96, 96))
+        return {"path": str(target.resolve()), "pages": [item["page"] for item in rendered], "sha256": sha256_file(target), "navigation_only": True}
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _table_from_rows(source: str, rows, header=True, sheet=None, row_numbers=None):
     rows = list(rows)
     if not rows:
         return None
@@ -236,8 +265,9 @@ def _table_from_rows(source: str, rows, header=True, sheet=None):
         offset = 1
     records = []
     for index, values in enumerate(data):
+        physical_row = row_numbers[index + offset - 1] if row_numbers is not None else index + offset
         records.append({
-            "row": index + offset,
+            "row": physical_row,
             "values": {columns[i]: values[i] for i in range(width)},
             "raw": values,
         })
@@ -271,14 +301,23 @@ def _xlsx_tables(path: Path):
         tables = []
         for sheet_index, sheet_name in enumerate(sheet_names, 1):
             root = ET.fromstring(archive.read(sheet_name))
-            rows = []
+            rows, row_numbers = [], []
+            previous_row = 0
             for row in root.findall(".//m:sheetData/m:row", ns):
+                try:
+                    physical_row = int(row.get("r", ""))
+                except ValueError:
+                    physical_row = previous_row + 1
+                previous_row = physical_row
+                row_numbers.append(physical_row)
                 values = []
+                next_col = 0
                 for cell in row.findall("m:c", ns):
                     ref = cell.get("r", "")
                     match = re.match(r"([A-Z]+)", ref)
-                    col = 0
+                    col = next_col
                     if match:
+                        col = 0
                         for char in match.group(1):
                             col = col * 26 + ord(char) - 64
                         col -= 1
@@ -295,8 +334,9 @@ def _xlsx_tables(path: Path):
                     elif cell.get("t") == "inlineStr" and inline is not None:
                         raw = "".join(t.text or "" for t in inline.iter() if t.tag.endswith("}t"))
                     values[col] = raw
+                    next_col = col + 1
                 rows.append(values)
-            table = _table_from_rows(path.name, rows, header=True, sheet=f"sheet{sheet_index}")
+            table = _table_from_rows(path.name, rows, header=True, sheet=f"sheet{sheet_index}", row_numbers=row_numbers)
             if table:
                 tables.append(table)
         return tables
@@ -416,6 +456,12 @@ def prepare_materials(case: dict, case_path: Path, task_path: Path | None = None
                 choices = _pdf_page_choices(case, pages)
                 previews, preview_errors = _render_pdf_page_previews(path, choices, work_dir, deadline=deadline)
                 record["rendered_pages"] = previews
+                safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", path.stem).strip("-") or "source"
+                contact = _pdf_contact_sheet(previews, Path(work_dir) / "source-pages" if work_dir is not None else None, f"{safe_stem}-{record['sha256'][:10]}")
+                if contact and contact.get("error"):
+                    manifest["errors"].append({"source": path.name, "error": f"PDF contact sheet: {contact['error']}"})
+                elif contact:
+                    record["contact_sheet"] = contact
                 manifest["errors"].extend({"source": path.name, "error": f"PDF page preview: {error}"} for error in preview_errors)
             elif suffix in TEXT_SUFFIXES or suffix == ".svg":
                 text = _decode(path.read_bytes())
