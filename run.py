@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import sys
 import time
@@ -91,9 +92,17 @@ def _coerce(value, field):
 
 def _contract_value(key, field, result, graph):
     normalized = key.casefold().replace("-", "_").replace(" ", "_")
-    if field.get("const") is not None and not str(field["const"]).lower().endswith((".svg", ".pdf", ".png")):
-        return field["const"]
+    const = field.get("const")
+    const_text = json.dumps(const, ensure_ascii=False) if isinstance(const, (list, dict)) else str(const)
+    const_has_artifact = const is not None and bool(re.search(r"\.(?:svg|pdf|png|eps|tiff|tif)(?:[\"'\]\s]|$)", const_text, re.IGNORECASE))
+    if const is not None and not const_has_artifact:
+        return const
     artifact = result.get("artifact") or {}
+    if const_has_artifact and normalized in ("exports", "artifacts") and isinstance(const, list) and all(isinstance(item, str) for item in const):
+        produced = [artifact.get("editable_source")] + list(artifact.get("exports") or [])
+        produced_names = {Path(item).name for item in produced if item}
+        if all(Path(item).name in produced_names for item in const):
+            return const
     if normalized in ("case_id", "input_id"):
         return result["case_id"]
     if normalized in ("parse", "parse_result"):
@@ -114,6 +123,10 @@ def _contract_value(key, field, result, graph):
         return next((p for p in artifact.get("exports", []) if p.endswith(".pdf")), MISSING)
     if normalized in ("png", "png_path", "figure_png", "preview", "preview_path"):
         return artifact.get("preview", MISSING)
+    if normalized in ("eps", "eps_path", "figure_eps"):
+        return next((p for p in artifact.get("exports", []) if p.endswith(".eps")), MISSING)
+    if normalized in ("tiff", "tif", "tiff_path", "tif_path", "figure_tiff"):
+        return next((p for p in artifact.get("exports", []) if p.endswith((".tiff", ".tif"))), MISSING)
     if normalized in ("evidence", "sources", "source_locations", "citations", "provenance"):
         return result.get("evidence", MISSING)
     if normalized in ("verification", "checks", "validation", "validation_results"):
@@ -127,9 +140,9 @@ def _contract_value(key, field, result, graph):
     if normalized in ("data_map", "data_mapping"):
         return graph.get("_data_map", MISSING)
     if normalized in ("entities", "entity_list"):
-        return graph.get("nodes") or graph.get("entities") or MISSING
+        return graph.get("_entities_export", graph.get("nodes") or graph.get("entities") or MISSING)
     if normalized in ("relations", "relationships", "edges"):
-        return graph.get("edges") or graph.get("relations") or MISSING
+        return graph.get("_relations_export", graph.get("edges") or graph.get("relations") or MISSING)
     if normalized in ("graph", "intermediate_representation"):
         return "graph.json"
     contract_values = graph.get("contract_values") or {}
@@ -178,14 +191,15 @@ def mirror_early_result(result_path, result, contract, graph):
     _write_result(result_path, result)
 
 
-def _brief(graph, manifest, names):
+def _brief(graph, manifest, names, export_request=None):
+    request = export_request or {}
     return {
         "case_id": manifest["case_id"],
         "diagram_type": graph.get("kind") or graph.get("diagram_type") or "schematic",
         "title": graph.get("title"),
         "language": graph.get("language", "en"),
         "canvas": graph.get("canvas") or {"width": 1400, "height": 900},
-        "export": {"formats": ["svg", "pdf", "png"], "dpi": (graph.get("export") or {}).get("dpi", 200), "color_space": "RGB"},
+        "export": {"formats": request.get("formats", ["svg", "pdf", "png"]), "dpi": request.get("dpi", (graph.get("export") or {}).get("dpi", 200)), "color_space": request.get("color_space", "RGB"), "journal_preset": request.get("journal_preset")},
         "filenames": names,
         "source_versions": [{"name": f["name"], "sha256": f["sha256"]} for f in manifest.get("files", [])],
     }
@@ -258,11 +272,38 @@ def run(args):
             return result
         graph["case_dir"] = str(case_path.parent)
         names = caseio.requested_filenames(contract, graph)
+        export_options = graph.get("export") or {}
+        preset_name = export_options.get("journal_preset") or export_options.get("preset")
+        preset = {}
+        if preset_name:
+            presets = caseio.read_json(ROOT / "templates" / "journal_presets.json")
+            if preset_name in presets:
+                preset = dict(presets[preset_name])
+                preset["name"] = preset_name
+                preset["enforce"] = bool(export_options.get("enforce_preset", True))
+            else:
+                result["verification"].append({"check": "Journal preset resolved", "result": "fail", "detail": f"Unknown journal_preset={preset_name}; available={sorted(presets)}"})
+        formats = {str(value).lower().lstrip(".") for value in (export_options.get("formats") or [])}
+        formats.update(names)
+        formats.update(preset.get("requires_formats") or [])
+        unknown_formats = sorted(formats - {"svg", "pdf", "png", "eps", "tiff", "tif"})
+        if unknown_formats:
+            result["verification"].append({"check": "Requested export formats supported", "result": "fail", "detail": f"Unsupported formats={unknown_formats}"})
+        formats = {"svg", "pdf", "png"} | {"tiff" if value == "tif" else value for value in formats if value in {"svg", "pdf", "png", "eps", "tiff", "tif"}}
+        for extension in ("eps", "tiff"):
+            if extension in formats and extension not in names:
+                candidate = (graph.get("filenames") or {}).get(extension)
+                names[extension] = Path(str(candidate)).name if candidate else str(Path(names["svg"]).with_suffix("." + extension).name)
+        color_space = str(export_options.get("color_space") or preset.get("color_space") or "RGB").upper()
+        if color_space not in ("RGB", "CMYK"):
+            result["verification"].append({"check": "Requested color space supported", "result": "fail", "detail": f"Unsupported color_space={color_space}; choose RGB or CMYK (TIFF conversion)."})
+        dpi = int(export_options.get("dpi") or preset.get("dpi") or 200)
+        export_request = {"formats": sorted(formats), "dpi": dpi, "color_space": color_space, "journal_preset": preset_name}
         for name in set(names.values()):
             target = out / name
             if target.is_file():
                 target.unlink()
-        dump_json(out / "brief.json", _brief(graph, manifest, names))
+        dump_json(out / "brief.json", _brief(graph, manifest, names, export_request))
         dump_json(out / "graph.json", graph)
         if graph.get("panels") and (graph.get("kind") or graph.get("diagram_type")) != "chart":
             nodes = [node for panel in graph.get("panels") or [] for node in (panel.get("nodes") or panel.get("entities") or [])]
@@ -270,6 +311,7 @@ def run(args):
         else:
             nodes = graph.get("nodes") or graph.get("entities") or []
             edges = graph.get("edges") or graph.get("relations") or []
+        graph["_entities_export"], graph["_relations_export"] = nodes, edges
         dump_json(out / "entities.json", nodes)
         dump_json(out / "relations.json", edges)
         structural_checks, critical, graph_uncertainty = verify.structural_validation(graph)
@@ -298,8 +340,7 @@ def run(args):
         graph["_data_map"] = metadata.get("data_map") or []
         result["export_attempts"] = []
         _write_result(result_path, result)
-        dpi = int((graph.get("export") or {}).get("dpi") or style.get("export", {}).get("dpi", 200))
-        exported = export.export_figure(svg_path, out / names["pdf"], out / names["png"], dpi, deadline=deadline)
+        exported = export.export_figure(svg_path, out / names["pdf"], out / names["png"], dpi, deadline=deadline, formats=formats, preset=preset or None, color_space=color_space, eps_path=out / names["eps"] if "eps" in names else None, tiff_path=out / names["tiff"] if "tiff" in names else None)
         result["export_attempts"] = exported["attempts"]
         result["verification"].extend(exported["checks"])
         if exported["pdf"]:
@@ -308,6 +349,11 @@ def run(args):
             result["artifact"]["exports"].append(names["png"])
         else:
             result["artifact"].pop("preview", None)
+        for extension in ("eps", "tiff"):
+            if exported.get("extras", {}).get(extension):
+                result["artifact"]["exports"].append(exported["extras"][extension])
+        result["export_compliance"] = {"requested": exported.get("formats") or sorted(formats), "produced": result["artifact"]["exports"], "dpi": dpi, "color_space": color_space, "journal_preset": preset_name}
+        dump_json(out / "export_report.json", {"request": export_request, "produced": result["artifact"]["exports"], "preset": preset or None, "attempts": exported["attempts"], "checks": exported["checks"]})
         evidence_items = evidence.verify_all_evidence(graph, manifest)
         result["evidence"] = evidence_items
         evidence_checks, evidence_ok = verify.evidence_validation(graph, evidence_items)
